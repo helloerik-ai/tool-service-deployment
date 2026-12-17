@@ -45,14 +45,14 @@ set -eu
 root=$1; target=$2; pod=$3; api=$4; origin=$5
 marker="${root%/src}/target-id"
 [ -f "$marker" ] && [ "$(cat "$marker")" = "$target" ] || { echo 'Remote target identity does not match descriptor' >&2; exit 1; }
-sudo podman exec "$pod" sh -c '
-    [ "${ERIK_ENVIRONMENT:-}" = "$1" ]
-    [ "${ERIK_API_URL:-}" = "$2" ]
-    [ "${PUBLIC_URL:-}" = "$3" ]
-    [ "${HOST:-}" = "0.0.0.0" ]
-    [ "${ERIK_TOOL_SERVICE_REGISTRATION_SECRET+x}" = x ]
-    [ "$(id -u)" = 1000 ]
-' sh dev "$api" "$origin" || { echo 'Live pod environment identity, service UID, or registration-secret setting is invalid' >&2; exit 1; }
+sudo podman exec "$pod" env -u ERIK_ENVIRONMENT -u ERIK_API_URL -u PUBLIC_URL -u HOST \
+    -u ERIK_TOOL_SERVICE_REGISTRATION_SECRET node --env-file=/run/tool-service/runtime.env -e '
+    const [api, origin] = process.argv.slice(1);
+    if (process.env.ERIK_ENVIRONMENT !== "dev" || process.env.ERIK_API_URL !== api
+        || process.env.PUBLIC_URL !== origin || process.env.HOST !== "0.0.0.0"
+        || !Object.hasOwn(process.env, "ERIK_TOOL_SERVICE_REGISTRATION_SECRET")
+        || process.getuid?.() !== 1000) process.exit(1);
+' -- "$api" "$origin" || { echo 'Live pod environment identity, service UID, or registration-secret setting is invalid' >&2; exit 1; }
 REMOTE
 
 lock_cleanup_intent=1
@@ -97,14 +97,14 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 check_live_environment() {
-    sudo podman exec "$pod" sh -c '
-        [ "${ERIK_ENVIRONMENT:-}" = "$1" ]
-        [ "${ERIK_API_URL:-}" = "$2" ]
-        [ "${PUBLIC_URL:-}" = "$3" ]
-        [ "${HOST:-}" = "0.0.0.0" ]
-        [ "${ERIK_TOOL_SERVICE_REGISTRATION_SECRET+x}" = x ]
-        [ "$(id -u)" = 1000 ]
-    ' sh dev "$api" "$origin"
+    sudo podman exec "$pod" env -u ERIK_ENVIRONMENT -u ERIK_API_URL -u PUBLIC_URL -u HOST \
+        -u ERIK_TOOL_SERVICE_REGISTRATION_SECRET node --env-file=/run/tool-service/runtime.env -e '
+        const [api, origin] = process.argv.slice(1);
+        if (process.env.ERIK_ENVIRONMENT !== "dev" || process.env.ERIK_API_URL !== api
+            || process.env.PUBLIC_URL !== origin || process.env.HOST !== "0.0.0.0"
+            || !Object.hasOwn(process.env, "ERIK_TOOL_SERVICE_REGISTRATION_SECRET")
+            || process.getuid?.() !== 1000) process.exit(1);
+    ' -- "$api" "$origin"
 }
 release_integrity() {
     checked_release=$1; checked_commit=$2

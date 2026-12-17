@@ -33,11 +33,14 @@ test('deployment and rollback retain every critical guard in operation order', a
         { name: 'root installation while selected', text: deploy, required: 'podman exec --user 0 "$pod" sh /app/current/tool-service-deployment/post-deploy.sh' },
         { name: 'root-owned release including symlinks', text: deploy, required: 'chown -hR root:root "$release"' },
         { name: 'read-only release files preserving executability', text: deploy, required: 'find "$release" -type f -exec chmod a-w' },
-        { name: 'exact environment identity', text: deploy, required: '[ "${ERIK_ENVIRONMENT:-}" = "$1" ]' },
-        { name: 'exact API identity', text: deploy, required: '[ "${ERIK_API_URL:-}" = "$2" ]' },
-        { name: 'exact public URL identity', text: deploy, required: '[ "${PUBLIC_URL:-}" = "$3" ]' },
-        { name: 'secret presence without value expansion', text: deploy, required: '[ "${ERIK_TOOL_SERVICE_REGISTRATION_SECRET+x}" = x ]' },
-        { name: 'nonroot service user', text: deploy, required: '[ "$(id -u)" = 1000 ]' },
+        { name: 'private runtime file', text: deploy, required: 'node --env-file=/run/tool-service/runtime.env' },
+        { name: 'protected inherited settings removed', text: deploy, required: 'env -u ERIK_ENVIRONMENT -u ERIK_API_URL -u PUBLIC_URL -u HOST' },
+        { name: 'exact environment identity', text: deploy, required: 'process.env.ERIK_ENVIRONMENT !== "dev"' },
+        { name: 'exact API identity', text: deploy, required: 'process.env.ERIK_API_URL !== api' },
+        { name: 'exact public URL identity', text: deploy, required: 'process.env.PUBLIC_URL !== origin' },
+        { name: 'exact host binding', text: deploy, required: 'process.env.HOST !== "0.0.0.0"' },
+        { name: 'secret presence without value expansion', text: deploy, required: 'Object.hasOwn(process.env, "ERIK_TOOL_SERVICE_REGISTRATION_SECRET")' },
+        { name: 'nonroot service user', text: deploy, required: 'process.getuid?.() !== 1000' },
         { name: 'atomic selection', text: deploy, required: 'mv -Tf "$root/current.next" "$root/current"' },
         { name: 'restoration', text: deploy, required: 'restore_previous_release deployment 1 "$commit"' },
         { name: 'restoration content integrity', text: restoration, required: 'sha256sum -c release-content.sha256' },
@@ -74,6 +77,21 @@ test('deployment and rollback retain every critical guard in operation order', a
     assert.equal(deploy.split(symlinkConfinement).length - 1, 1, 'deployment symlink confinement copy');
     assert.equal(restoration.split(symlinkConfinement).length - 1, 1, 'restoration symlink confinement copy');
     assert.equal(rollback.split(symlinkConfinement).length - 1, 2, 'rollback symlink confinement copies');
+    for (const [name, value] of [
+        ['private runtime file', 'node --env-file=/run/tool-service/runtime.env'],
+        ['protected inherited settings', 'env -u ERIK_ENVIRONMENT -u ERIK_API_URL -u PUBLIC_URL -u HOST'],
+        ['inherited registration secret', '-u ERIK_TOOL_SERVICE_REGISTRATION_SECRET node'],
+        ['environment identity', 'process.env.ERIK_ENVIRONMENT !== "dev"'],
+        ['API identity', 'process.env.ERIK_API_URL !== api'],
+        ['public URL identity', 'process.env.PUBLIC_URL !== origin'],
+        ['host binding', 'process.env.HOST !== "0.0.0.0"'],
+        ['secret presence', 'Object.hasOwn(process.env, "ERIK_TOOL_SERVICE_REGISTRATION_SECRET")'],
+        ['service UID', 'process.getuid?.() !== 1000'],
+    ] as const) {
+        const operations = `${deploy}\n${rollback}`;
+        assert.equal(operations.split(value).length - 1, 4, `${name} checks`);
+        assert.notEqual(operations.replace(value, '').split(value).length - 1, 4, `${name} weakening`);
+    }
     for (const [name, value, count] of [
         ['symlink existence', symlinkExistence, 4],
         ['release-root confinement', confinementCheck, 4],
@@ -112,9 +130,10 @@ test('package remains service-specific and contains no connector or MCP behavior
 test('deployment shell checks only registration-secret presence and never expands its value', async () => {
     for (const path of ['shell/deploy.sh', 'shell/rollback.sh']) {
         const source = await readFile(path, 'utf8');
-        const expansions = source.match(/\$\{ERIK_TOOL_SERVICE_REGISTRATION_SECRET[^}]*\}/g) ?? [];
-        assert.ok(expansions.length >= 2, path);
-        assert.ok(expansions.every(value => value === '${ERIK_TOOL_SERVICE_REGISTRATION_SECRET+x}'), path);
+        const presenceChecks = source.match(/Object\.hasOwn\(process\.env, "ERIK_TOOL_SERVICE_REGISTRATION_SECRET"\)/g) ?? [];
+        assert.ok(presenceChecks.length >= 2, path);
+        assert.doesNotMatch(source, /process\.env\.ERIK_TOOL_SERVICE_REGISTRATION_SECRET/);
+        assert.doesNotMatch(source, /\$\{ERIK_TOOL_SERVICE_REGISTRATION_SECRET[^}]*\}/);
         assert.doesNotMatch(source, /printenv|env\s*\|/);
     }
 });
